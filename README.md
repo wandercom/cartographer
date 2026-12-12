@@ -53,7 +53,7 @@ Cartographer scans source code using AST-based analysis (Python) and regex-based
 - **Backend connection hints** -- environment variables suggesting databases, caches, queues
 - **Sensitive fields** -- PII, financial, auth, and compliance field patterns
 
-Every discovered item has a confidence level (HIGH, MEDIUM, LOW) and a note explaining the evidence.
+Discovery assigns confidence levels (HIGH, MEDIUM, LOW) to its findings.
 
 ```bash
 cartographer discover                    # full discovery
@@ -61,6 +61,22 @@ cartographer discover --only ledger      # just ledger drafts
 cartographer discover --only pact,baton  # subset
 cartographer discover --no-live          # source only, no live probing
 ```
+
+### Source inventory for PHP, Rust and C#
+
+The Sentinel manifest draft records literal references such as `PACT:BadgePanel:display` in selected source files. Each entry in `.cartographer/drafts/sentinel/manifest_draft.json` gives the component ID, method ID, file and one-based line. A reference can appear anywhere in the text, including a comment.
+
+| Language selector | Files | Low-confidence component hints | Outside discovery coverage |
+| --- | --- | --- | --- |
+| `php` | `.php` | Named classes, including `final class BadgeReward` | Laravel routes, Eloquent models and service bindings |
+| `rust` | `.rs` | Named structs, including `pub struct BadgeMessage` | Traits, `impl` methods and macro expansion |
+| `csharp` | `.cs` | Named classes and structs, including `public class BadgePanel : MonoBehaviour` | Unity scenes, prefabs, serialized references and lifecycle callbacks |
+
+These plugins look for a declaration at the start of a line after indentation. They accept common modifiers and simple ASCII names. Multiline declarations can be missed, and declaration-like lines inside block comments or multiline strings can match. Each candidate is drafted as a library component with an empty method inventory.
+
+Omit `targets.source.languages` to use all default languages. An explicit list selects only the languages named in it, including in configurations created by older versions. Discovery searches the configured `dirs` and skips directory names in `exclude`.
+
+For a Rails server alongside a Unity client, for example, set `dirs: [app, config, Assets/Scripts]` and `languages: [ruby, csharp]` under `targets.source`. The Ruby scanner recognizes direct subclasses of `ApplicationRecord` and `ActiveRecord::Base`, and quoted route paths such as `get "/badges"` in `config/routes.rb`. A quoted `resources "badges"` produces one CRUD marker. Symbol-form resources, namespace prefixes and individual REST routes from resource declarations are outside its coverage.
 
 ## Compatibility Check
 
@@ -165,7 +181,7 @@ version: "1.0"
 targets:
   source:
     dirs: ["./src", "./lib", "./app"]
-    languages: [python, typescript, javascript, ruby, go, java]
+    languages: [python, typescript, javascript, ruby, go, java, php, rust, csharp]
     exclude: ["node_modules", ".venv", "dist", "build"]
 
   infrastructure:
