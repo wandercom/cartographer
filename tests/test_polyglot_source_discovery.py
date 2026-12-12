@@ -60,6 +60,12 @@ SOURCES = {
         "}\n"
     ),
     "src/tide.ts": '\nexport const key = "PACT:Tide:read";\n',
+    "lib/mooring.js": '"use strict";\nconst key = "PACT:Mooring:tieOff";\n',
+    "src/DockLog.java": (
+        "public class DockLog {\n"
+        '    static final String KEY = "PACT:DockLog:recordArrival";\n'
+        "}\n"
+    ),
     "lib/ferry.py": '"""Ferry timetable."""\n\nKEY = "PACT:Fare:quote"\n',
     "app/office.rb": 'class HarborOffice\n  KEY = "PACT:Cargo:weigh"\nend\n',
     "src/light.go": 'package quay\n\nconst key = "PACT:Light:dim"\n',
@@ -71,6 +77,8 @@ REFERENCES = {
     "rust": ("PACT:Path:trace", "lib/buildings/trail.rs", 5),
     "csharp": ("PACT:Bridge:raise", "app/SignalFlag.cs", 3),
     "typescript": ("PACT:Tide:read", "src/tide.ts", 2),
+    "javascript": ("PACT:Mooring:tieOff", "lib/mooring.js", 2),
+    "java": ("PACT:DockLog:recordArrival", "src/DockLog.java", 2),
     "python": ("PACT:Fare:quote", "lib/ferry.py", 3),
     "ruby": ("PACT:Cargo:weigh", "app/office.rb", 2),
     "go": ("PACT:Light:dim", "src/light.go", 3),
@@ -113,8 +121,9 @@ def assert_references(project, drafts, source_root, selected):
 
 def assert_declarations(project, drafts, source_root, selected, excluded):
     component_map = drafts / "constrain" / "component_map_draft.yaml"
+    # Constrain uses lowercase draft identifiers for these class and struct names.
     expected = {
-        (name, source_root / REFERENCES[language][1])
+        (name.lower(), source_root / REFERENCES[language][1])
         for language, name in DECLARATIONS.items()
         if language in selected
     }
