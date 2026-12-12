@@ -14,6 +14,7 @@ Read-only invariant: never writes to backends, never registers artifacts without
 
 - Python 3.12+, click CLI, pydantic models, pyyaml
 - Source scanner is AST-based (Python) with regex fallback (TS/JS/Ruby/Go/Java)
+- PHP, Rust and C# plugins use line patterns for named declarations (coverage in README.md)
 - Plugin architecture: one scanner per language, one drafter per tool, one checker per tool
 - Classification patterns from `DEFAULT_PATTERNS` dict in `sensitive_fields.py` (extendable via YAML)
 - Live backend introspection: postgres, redis, mongodb, kafka (all read-only)
@@ -24,7 +25,7 @@ Read-only invariant: never writes to backends, never registers artifacts without
 
 - `src/cartographer/cli/main.py` — CLI entry point (click), 7 commands + drafts subgroup
 - `src/cartographer/discovery/scanner.py` — Source scanner orchestrator
-- `src/cartographer/discovery/plugins/` — Language-specific scanners (6 languages)
+- `src/cartographer/discovery/plugins/` — Language-specific scanners
 - `src/cartographer/discovery/live/` — Live backend introspectors (postgres, redis, mongodb, kafka)
 - `src/cartographer/discovery/service_prober.py` — OpenAPI service probing
 - `src/cartographer/drafters/` — Artifact drafters (constrain, pact, ledger, baton, sentinel)

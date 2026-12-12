@@ -6,6 +6,11 @@ from pathlib import Path
 
 from cartographer.config.loader import CartographerConfig
 from cartographer.discovery.plugins.base import ScannerPlugin
+from cartographer.discovery.plugins.declaration_scanner import (
+    CSharpScanner,
+    PhpScanner,
+    RustScanner,
+)
 from cartographer.discovery.plugins.python_scanner import PythonScanner
 from cartographer.discovery.plugins.typescript_scanner import TypeScriptScanner
 from cartographer.discovery.plugins.javascript_scanner import JavaScriptScanner
@@ -25,6 +30,9 @@ LANGUAGE_PLUGINS: dict[str, type[ScannerPlugin]] = {
     "ruby": RubyScanner,
     "go": GoScanner,
     "java": JavaScanner,
+    "php": PhpScanner,
+    "rust": RustScanner,
+    "csharp": CSharpScanner,
 }
 
 LANGUAGE_EXTENSIONS: dict[str, list[str]] = {
@@ -34,6 +42,9 @@ LANGUAGE_EXTENSIONS: dict[str, list[str]] = {
     "ruby": [".rb"],
     "go": [".go"],
     "java": [".java"],
+    "php": [".php"],
+    "rust": [".rs"],
+    "csharp": [".cs"],
 }
 
 
