@@ -234,7 +234,7 @@ def compliance_gen_tests(
         if statuses.get(control.id) in allowed
     ]
     out = base_dir / (out_dir or config.compliance.tests_dir)
-    paths = render_static_tests(controls, out) + render_goodhart_suites(controls, out)
+    paths = render_static_tests(controls, out, base_dir) + render_goodhart_suites(controls, out)
     for path in paths:
         click.echo(f"wrote {path}")
     click.echo(f"Generated {len(paths)} compliance test artifact(s).")
@@ -322,7 +322,8 @@ def compliance_add_risk(
     path = adopt_control(config, base_dir, control, framework.lower())
     click.echo(f"Adopted control into {path}")
     if gen_test:
-        paths = render_static_tests([control], base_dir / (out_dir or config.compliance.tests_dir))
+        out = base_dir / (out_dir or config.compliance.tests_dir)
+        paths = render_static_tests([control], out, base_dir)
         for generated in paths:
             click.echo(f"wrote {generated}")
 
