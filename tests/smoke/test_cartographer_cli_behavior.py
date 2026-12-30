@@ -1,6 +1,8 @@
 """Smoke tests for CLI drafts, reports, and exit codes."""
 
 import json
+from functools import partialmethod
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -19,7 +21,12 @@ def cli(tmp_path, monkeypatch):
     return invoke
 
 
-def test_discover_only_writes_selected_drafts(cli, tmp_path):
+@pytest.mark.parametrize("parent", ["project", "build"])
+def test_discover_only_writes_selected_drafts(cli, tmp_path, monkeypatch, parent):
+    tmp_path = tmp_path / parent
+    tmp_path.mkdir()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "cartographer.yaml").write_text("targets: {source: {exclude: []}}\n")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "item.py").write_text(
         "class Item(Base):\n    def size(self):\n        return 1\n"
@@ -52,13 +59,21 @@ def test_check_strict_rejects_one_warning(cli, tmp_path):
     assert result.exit_code == 1, result.output
 
 
-def test_check_saves_latest_report(cli, tmp_path):
+@pytest.mark.parametrize("existing", [False, True])
+def test_check_saves_latest_report(cli, tmp_path, existing):
+    latest = tmp_path / ".cartographer" / "reports" / "report_latest.json"
+    if existing:
+        (tmp_path / "baton.yaml").write_text('version: "1.0"\nglobal: {audit_channel: {}}\n')
+        previous = cli("check", "--tool", "baton", "--format", "json")
+        assert previous.exit_code == 1, previous.output
+        assert json.loads(latest.read_text())["score"]["fail"] == 1
+
     (tmp_path / "baton.yaml").write_text('version: "2.0"\n')
     check = cli("check", "--tool", "baton", "--format", "json")
     assert check.exit_code == 0, check.output
 
-    latest = tmp_path / ".cartographer" / "reports" / "report_latest.json"
     assert latest.is_file()
+    assert json.loads(latest.read_text())["score"]["fail"] == 0
     report = cli("report")
 
     assert report.exit_code == 0, report.output
@@ -89,21 +104,40 @@ controls:
     return root / "src" / "app.py"
 
 
-def test_scan_exits_one_on_failure(cli, tmp_path):
+def scan_text(cli, monkeypatch, *args):
+    # Keep the text output checks even when the default file encoding is ASCII.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", partialmethod(Path.write_text, encoding="utf-8"))
+        return cli("compliance", "scan", *args)
+
+
+def test_scan_exits_one_on_failure(cli, tmp_path, monkeypatch):
     source = write_local_control(tmp_path, "must")
     source.write_text("pass\n")
 
-    result = cli("compliance", "scan")
+    scan = cli("compliance", "scan", "--format", "json")
+    assert scan.exit_code == 1, scan.output
+    score = json.loads(scan.output)["score"]
+    assert score["fail"] == 1
+    assert score["warn"] == 0
+
+    result = scan_text(cli, monkeypatch)
 
     assert "FAIL: 1" in result.output
     assert result.exit_code == 1, result.output
 
 
-def test_scan_strict_rejects_one_warning(cli, tmp_path):
+def test_scan_strict_rejects_one_warning(cli, tmp_path, monkeypatch):
     source = write_local_control(tmp_path, "should")
     source.write_text("pass\n")
 
-    result = cli("compliance", "scan", "--strict")
+    scan = cli("compliance", "scan", "--strict", "--format", "json")
+    assert scan.exit_code == 1, scan.output
+    score = json.loads(scan.output)["score"]
+    assert score["fail"] == 0
+    assert score["warn"] == 1
+
+    result = scan_text(cli, monkeypatch, "--strict")
 
     assert "FAIL: 0" in result.output
     assert "WARN: 1" in result.output
@@ -156,3 +190,12 @@ def test_adopt_requires_confirmation_for_list_fields(cli, drafts):
     confirmed = cli(*args, "--confirm-classification")
     assert confirmed.exit_code == 0, confirmed.output
     assert "WOULD ADOPT item.yaml" in confirmed.output
+
+    blocked = cli("adopt", "--confidence", "low")
+    assert blocked.exit_code == 0, blocked.output
+    assert "SKIP item.yaml" in blocked.output
+    assert "ADOPTED item.yaml" not in blocked.output
+
+    confirmed = cli("adopt", "--confidence", "low", "--confirm-classification")
+    assert confirmed.exit_code == 0, confirmed.output
+    assert "ADOPTED item.yaml" in confirmed.output
