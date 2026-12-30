@@ -286,3 +286,20 @@ def test_fixture_preserves_lf(runner, monkeypatch, newline):
     monkeypatch.setattr(Path, "write_text", platform_write)
     write(PYTHON, "# PACT:Tile:flip\n")
     assert PYTHON.read_bytes() == b"# PACT:Tile:flip\n"
+    assert_draft(runner, {PYTHON: "# PACT:Tile:flip\n"}, ("repeat",))
+    PYTHON.unlink()
+    assert_draft(runner, {}, ("delete", PYTHON))
+
+
+@pytest.mark.parametrize("languages, expected", [("ruby", 1), ("python, ruby", 2)])
+def test_strict_counts_only_selected_languages(runner, languages, expected):
+    write(
+        Path("cartographer.yaml"),
+        f"targets:\n  source:\n    languages: [{languages}]\n",
+    )
+    write(PYTHON, "# PACT:Tile:flip\n")
+    write(RUBY, "# PACT:Shape:draw\n")
+    install({})
+    warnings = strict_check(runner)
+    assert len(warnings) == 1, warnings
+    assert warnings[0].startswith(f"{expected} "), warnings
