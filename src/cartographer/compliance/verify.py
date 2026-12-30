@@ -43,7 +43,12 @@ def verify_baseline(
     current = {check.check_id: check.status for check in report.checks}
     regressions: list[str] = []
 
-    for check_id, status in (baseline.get("checks") or {}).items():
+    checks = baseline.get("checks")
+    if not isinstance(checks, dict):
+        regressions.append("baseline missing or invalid checks map")
+        checks = {}
+
+    for check_id, status in checks.items():
         now = current.get(check_id, "ABSENT")
         if status == "PASS" and now != "PASS":
             regressions.append(f"{check_id}: PASS -> {now}")
