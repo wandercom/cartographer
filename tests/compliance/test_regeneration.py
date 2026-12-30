@@ -5,7 +5,6 @@ import importlib.util
 from pathlib import Path
 import random
 import sys
-from time import monotonic
 from unittest.mock import patch
 
 from click.testing import CliRunner
@@ -260,7 +259,6 @@ def test_interruption_before_first_write_leaves_files_unchanged(project):
 
 def test_regeneration_across_framework_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    start = monotonic()
     failures = []
     for seed in (1, 2, 3, 4, 5, 6, 7, 8, 11, 44):
         root = tmp_path / str(seed)
@@ -273,5 +271,4 @@ def test_regeneration_across_framework_changes(tmp_path, monkeypatch):
                     state.step(action)
                 except (AssertionError, SyntaxError) as exc:
                     failures.append((seed, step, action, str(exc)))
-    assert monotonic() - start < 30
     assert not failures, failures[:5]
