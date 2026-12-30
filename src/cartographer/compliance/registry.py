@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Literal
 
 import yaml
@@ -99,19 +101,27 @@ def append_project_control(config: CartographerConfig, base_dir: Path, control: 
     """Append a reviewed control to the project's local control file."""
 
     controls_dir = _resolve(base_dir, config.compliance.controls_dir)
-    controls_dir.mkdir(parents=True, exist_ok=True)
     path = controls_dir / f"{framework}.local.yaml"
-    payload: dict[str, Any]
-    if path.exists():
-        payload = yaml.safe_load(path.read_text()) or {}
+    if not path.exists():
+        controls_dir.mkdir(parents=True, exist_ok=True)
+
+    # Lock a stable file because publishing a new registry replaces its inode.
+    with path.with_suffix(".yaml.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            payload = yaml.safe_load(path.read_text()) or {}
+        except FileNotFoundError:
+            payload = {}
         if not isinstance(payload, dict):
             payload = {}
-    else:
-        payload = {"framework": framework, "controls": []}
-    payload.setdefault("framework", framework)
-    payload.setdefault("controls", [])
-    payload["controls"].append(control.model_dump(exclude_none=True))
-    path.write_text(yaml.safe_dump(payload, sort_keys=False))
+        payload.setdefault("framework", framework)
+        payload.setdefault("controls", [])
+        payload["controls"].append(control.model_dump(exclude_none=True))
+        content = yaml.safe_dump(payload, sort_keys=False)
+        with NamedTemporaryFile(mode="w", dir=controls_dir, delete_on_close=False) as temp:
+            temp.write(content)
+            temp.close()
+            Path(temp.name).replace(path)
     return path
 
 
