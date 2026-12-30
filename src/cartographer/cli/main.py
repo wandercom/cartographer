@@ -414,6 +414,10 @@ def adopt(
             click.echo(f"  SKIP {yaml_file.name} — has classification fields (use --confirm-classification)")
             skipped += 1
             continue
+        if has_classification and min_confidence == Confidence.HIGH:
+            click.echo(f"  SKIP {yaml_file.name} — classification fields require medium or low confidence")
+            skipped += 1
+            continue
 
         if dry_run:
             click.echo(f"  WOULD ADOPT {yaml_file.name} ({tool}, confidence: {item_confidence})")
@@ -503,7 +507,7 @@ def _infer_tool(path: Path, output_dir: Path) -> str:
 
 def _has_classification_fields(data: dict) -> bool:
     """Check if the artifact contains classification fields."""
-    if "classification" in data or "_classification_confidence" in data:
+    if "classification" in data or "_classification_confidence" in data or data.get("classifications"):
         return True
     for v in data.values():
         if isinstance(v, dict) and _has_classification_fields(v):
