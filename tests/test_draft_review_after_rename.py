@@ -1,11 +1,12 @@
 """Review stored drafts across source renames and independent discoveries."""
 
 import random
+import sys
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from unittest.mock import patch
 
-import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -72,10 +73,10 @@ def schema(model):
     return Path("ledger/schemas") / f"sqlalchemy_{model.lower()}_draft.yaml"
 
 
-def snapshot():
+def snapshot(root=Path(".")):
     return {
         path: path.read_bytes() if path.is_file() else None
-        for path in Path(".").rglob("*")
+        for path in root.rglob("*")
     }
 
 
@@ -113,24 +114,33 @@ def check_list(runner, files, tool=None):
 
 
 def check_interleaved_list(runner, files, action):
-    echo = click.echo
     started = False
 
-    def emit(*args, **kwargs):
-        nonlocal started
-        echo(*args, **kwargs)
-        if not started:
-            started = True
-            if action == "interrupt":
-                raise KeyboardInterrupt
-            check_list(runner, files, "ledger")
+    class ListingRunner(CliRunner):
+        @contextmanager
+        def isolation(self, *args, **kwargs):
+            with super().isolation(*args, **kwargs) as streams:
+                write = sys.stdout.write
 
-    with patch.object(click, "echo", emit):
-        if action == "interrupt":
-            result = runner.invoke(main, ["drafts", "list"], catch_exceptions=False)
-            assert result.exit_code != 0
-        else:
-            check_list(runner, files)
+                def emit(text):
+                    nonlocal started
+                    count = write(text)
+                    if not started and "\n" in text:
+                        started = True
+                        if action == "interrupt":
+                            raise KeyboardInterrupt
+                        check_list(runner, files, "ledger")
+                    return count
+
+                with patch.object(sys.stdout, "write", emit):
+                    yield streams
+
+    listing = ListingRunner(env=runner.env)
+    if action == "interrupt":
+        result = listing.invoke(main, ["drafts", "list"], catch_exceptions=False)
+        assert result.exit_code != 0
+    else:
+        check_list(listing, files)
     assert started
 
 
@@ -138,13 +148,13 @@ def check_show(runner, files, path):
     args = ["drafts", "show", path.parts[0], path.name]
     if path in files:
         output = run(runner, *args)
-        expected = files[path].decode("utf-8")
+        expected = files[path].decode("utf-8").replace("\r\n", "\n")
         assert output in (expected, expected + "\n"), path
         return output
 
     result = runner.invoke(main, args, catch_exceptions=False)
     for data in files.values():
-        assert data.rstrip() not in result.output.encode(), path
+        assert data.replace(b"\r\n", b"\n").rstrip() not in result.output.encode(), path
     assert result.exit_code != 0 or "not found" in result.output.lower()
     return result.output
 
@@ -165,6 +175,8 @@ def check_preview(runner, files):
 
 
 def check_review(runner, action, step, last_contract, last_schema):
+    home = Path(runner.env["HOME"])
+    home_before = snapshot(home)
     before = snapshot()
     files = {
         path.relative_to(DRAFTS): data
@@ -193,9 +205,11 @@ def check_review(runner, action, step, last_contract, last_schema):
         assert path in files
         output = check_show(runner, files, path)
         if action == "repeat":
+            assert snapshot(home) == home_before
             assert snapshot() == before
             assert check_show(runner, files, path) == output
     assert snapshot() == before, (step, action)
+    assert snapshot(home) == home_before, (step, action)
 
 
 # Seed 11 reviews CompactBlock after only its schema has been drafted.
@@ -222,3 +236,79 @@ def test_draft_review_after_rename(runner, seed):
                 last_schema = model
         else:
             check_review(runner, action, step, last_contract, last_schema)
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_show_stored_line_endings(runner, newline):
+    path = contract("Tile")
+    stored = DRAFTS / path
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"name: Tile" + newline + b"_draft: true" + newline)
+    check_review(runner, "contract", 1, "Tile", None)
+
+
+def test_high_preview_excludes_medium(runner):
+    rename("Tile")
+    discover(runner, SCANS["both"], "Tile")
+    high = DRAFTS / schema("Tile")
+    draft = yaml.safe_load(high.read_bytes())
+    assert draft["_confidence"] == "high"
+    draft.update(model_name="TileV1", _confidence="medium")
+    (DRAFTS / schema("TileV1")).write_text(yaml.safe_dump(draft), encoding="utf-8")
+    check_review(runner, "preview", 1, "Tile", "Tile")
+
+
+@pytest.fixture
+def renamed_contracts(runner, monkeypatch):
+    old = Path("pact/contracts/old_tile_draft.yaml")
+    rename("OldTile")
+    run(runner, "discover", "--no-live", "--only", "pact")
+    assert parse((DRAFTS / old).read_bytes())["name"] == "OldTile"
+    rename("Tile")
+    discover(runner, SCANS["contracts"], "Tile")
+    rglob = Path.rglob
+
+    def older_first(root, pattern, **kwargs):
+        paths = rglob(root, pattern, **kwargs)
+        return iter(sorted(paths, key=lambda path: path.name != old.name))
+
+    monkeypatch.setattr(Path, "rglob", older_first)
+    return old
+
+
+def test_show_old_contract(runner, renamed_contracts):
+    files = {renamed_contracts: (DRAFTS / renamed_contracts).read_bytes()}
+    check_show(runner, files, renamed_contracts)
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="OldTile shadows the exact Tile basename"
+)
+def test_show_exact_contract_after_rename(runner, renamed_contracts):
+    check_review(runner, "repeat", 1, "Tile", None)
+
+
+@pytest.fixture
+def compact_schema(runner):
+    rename("CompactBlock")
+    discover(runner, SCANS["schemas"], "CompactBlock")
+    return schema("CompactBlock")
+
+
+def test_show_schema_under_ledger(runner, compact_schema):
+    check_review(runner, "schema", 1, None, "CompactBlock")
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="CompactBlock matches pact outside the tool directory"
+)
+def test_reject_schema_under_pact(runner, compact_schema):
+    files = {compact_schema: (DRAFTS / compact_schema).read_bytes()}
+    check_show(runner, files, Path("pact/contracts") / compact_schema.name)
+
+
+@pytest.mark.parametrize("action", ["interrupt", "overlap"])
+def test_listing_at_first_output_line(runner, action):
+    rename("Tile")
+    discover(runner, SCANS["both"], "Tile")
+    check_review(runner, action, 1, "Tile", "Tile")
