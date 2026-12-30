@@ -3,13 +3,16 @@
 import json
 import random
 from collections import Counter
+from contextlib import chdir
 from pathlib import Path
 from shutil import copyfile
+from tempfile import TemporaryDirectory
 
 import pytest
 from click.testing import CliRunner
 
 from cartographer.cli.main import main
+from cartographer.config.loader import SourceConfig
 
 
 PYTHON = Path("src/tile.py")
@@ -41,15 +44,22 @@ WEIGHTS = {
 
 
 @pytest.fixture
-def runner(tmp_path, monkeypatch):
+def runner(tmp_path, monkeypatch, request):
+    if hasattr(request, "param"):
+        tmp_path = tmp_path / request.param
+        tmp_path.mkdir()
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
     home = tmp_path / "home"
     home.mkdir()
-    project = tmp_path / "project"
-    project.mkdir()
-    monkeypatch.chdir(project)
-    return CliRunner(
-        env={"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
-    )
+    # The scanner checks the entire absolute path, including pytest's temp root.
+    excluded = set(SourceConfig().exclude)
+    parent = tmp_path.resolve()
+    while excluded.intersection(parent.parts):
+        parent = parent.parent
+    with TemporaryDirectory(dir=parent) as project, chdir(project):
+        yield CliRunner(
+            env={"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+        )
 
 
 def actions(seed):
@@ -206,6 +216,20 @@ def strict_check(runner):
         if row["check_id"] == "all_source_pact_keys_in_manifest"
         and row["status"] == "WARN"
     ]
+
+
+@pytest.mark.parametrize("runner", ["build", "plain"], indirect=True)
+def test_fixture_temp_directory(runner):
+    files = {PYTHON: "# PACT:Tile:flip\n"}
+    write(PYTHON, files[PYTHON])
+    install({})
+    assert_draft(runner, files, ("repeat",))
+    warnings = strict_check(runner)
+    assert len(warnings) == 1, warnings
+    assert warnings[0].startswith("1 "), warnings
+    edit(files, ("park", PYTHON))
+    assert_draft(runner, files, ("park", PYTHON))
+    assert strict_check(runner) == []
 
 
 @pytest.mark.parametrize("seed", range(10))
