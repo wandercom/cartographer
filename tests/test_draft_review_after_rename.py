@@ -281,9 +281,6 @@ def test_show_old_contract(runner, renamed_contracts):
     check_show(runner, files, renamed_contracts)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="OldTile shadows the exact Tile basename"
-)
 def test_show_exact_contract_after_rename(runner, renamed_contracts):
     check_review(runner, "repeat", 1, "Tile", None)
 
@@ -299,9 +296,6 @@ def test_show_schema_under_ledger(runner, compact_schema):
     check_review(runner, "schema", 1, None, "CompactBlock")
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="CompactBlock matches pact outside the tool directory"
-)
 def test_reject_schema_under_pact(runner, compact_schema):
     files = {compact_schema: (DRAFTS / compact_schema).read_bytes()}
     check_show(runner, files, Path("pact/contracts") / compact_schema.name)

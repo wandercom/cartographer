@@ -461,9 +461,11 @@ def drafts_show(ctx: click.Context, tool: str, artifact: str) -> None:
     base_dir: Path = ctx.obj["base_dir"]
     output_dir = base_dir / config.output_dir
 
-    # Find the artifact
     for f in output_dir.rglob("*"):
-        if f.is_file() and tool in str(f) and artifact in f.name:
+        if f.name != artifact or not f.is_file():
+            continue
+        rel = f.relative_to(output_dir)
+        if len(rel.parts) > 1 and rel.parts[0] == tool:
             click.echo(f.read_text())
             return
 
