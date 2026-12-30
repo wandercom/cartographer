@@ -427,7 +427,7 @@ footer .container {
       <div class="mode">
         <div class="mode-label">mode 01</div>
         <h3>Discovery</h3>
-        <p>Scans source code across 6 languages using AST-based analysis. Detects ORM models, API routes, PACT keys, backend connection hints, and sensitive fields. Produces draft artifacts for every tool in the stack.</p>
+        <p>Finds literal PACT keys across nine source languages. Language plugins add component, route and model evidence where supported. Discovery produces local drafts for review.</p>
       </div>
       <div class="mode">
         <div class="mode-label">mode 02</div>
@@ -448,7 +448,7 @@ footer .container {
     <div class="features-grid">
       <div class="feature">
         <h4>Source scanning</h4>
-        <p>AST-based analysis for Python. Regex-based detection for TypeScript, JavaScript, Ruby, Go, and Java.</p>
+        <p>Python uses AST analysis. TypeScript, JavaScript, Ruby, Go and Java use pattern matching. PHP, Rust and C# add low-confidence hints for named classes or structs.</p>
         <div class="langs">
           <span class="lang-tag">Python</span>
           <span class="lang-tag">TypeScript</span>
@@ -456,6 +456,9 @@ footer .container {
           <span class="lang-tag">Ruby</span>
           <span class="lang-tag">Go</span>
           <span class="lang-tag">Java</span>
+          <span class="lang-tag">PHP</span>
+          <span class="lang-tag">Rust</span>
+          <span class="lang-tag">C#</span>
         </div>
       </div>
       <div class="feature">

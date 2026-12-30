@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 class SourceConfig(BaseModel):
     dirs: list[str] = Field(default_factory=lambda: ["./src", "./lib", "./app"])
     languages: list[str] = Field(
-        default_factory=lambda: ["python", "typescript", "javascript", "ruby", "go", "java"]
+        default_factory=lambda: [
+            "python", "typescript", "javascript", "ruby", "go", "java", "php", "rust", "csharp"
+        ]
     )
     exclude: list[str] = Field(
         default_factory=lambda: ["node_modules", ".venv", "dist", "build"]
