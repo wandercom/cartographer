@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cartographer.compatibility.base import CompatibilityChecker
 from cartographer.config.loader import CartographerConfig
+from cartographer.discovery.scanner import LANGUAGE_EXTENSIONS, _collect_files, _read_source
 from cartographer.models import CheckResult, Severity
 
 
@@ -89,15 +90,11 @@ class SentinelChecker(CompatibilityChecker):
         pact_key_re = re.compile(config.compatibility.pact_key_format)
         source_keys: set[str] = set()
         source_cfg = config.targets.source
-        for d in source_cfg.dirs:
-            src = base_dir / d
-            if not src.exists():
-                continue
-            for f in src.rglob("*.py"):
-                if any(part in source_cfg.exclude for part in f.parts):
-                    continue
+        for lang in source_cfg.languages:
+            extensions = LANGUAGE_EXTENSIONS.get(lang, [])
+            for f in _collect_files(source_cfg.dirs, extensions, source_cfg.exclude, base_dir):
                 try:
-                    content = f.read_text(encoding="utf-8", errors="replace")
+                    content = _read_source(f)
                 except OSError:
                     continue
                 for match in pact_key_re.finditer(content):
