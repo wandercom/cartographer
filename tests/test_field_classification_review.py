@@ -1,6 +1,7 @@
 """Field classification reviews as local schemas change."""
 
 import json
+import os
 import random
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -72,13 +73,21 @@ def edit(columns, rng, step, action):
 
 
 def snapshot(registry, config):
-    return {p: p.read_bytes() for p in [config, *registry.rglob("*")] if p.is_file()}
+    return {
+        p: (p.read_bytes(), p.stat().st_mtime_ns)
+        for p in [config, *registry.rglob("*")]
+        if p.is_file()
+    }
+
+
+def read_results(root, barrier=None):
+    if barrier is not None:
+        barrier.wait(timeout=5)
+    return LedgerChecker().check(load_config(root / "cartographer.yaml"), root)
 
 
 def read_checks(root, barrier=None):
-    if barrier is not None:
-        barrier.wait(timeout=5)
-    rows = LedgerChecker().check(load_config(), root)
+    rows = read_results(root, barrier)
     return [row.model_dump(mode="json") for row in rows]
 
 
@@ -200,3 +209,29 @@ def test_field_classification_review(tmp_path, monkeypatch, seed):
             strict = rng.choice([True, False])
             review(runner, pool, registry, schemas, strict, (seed, step, action))
             staged.unlink(missing_ok=True)
+
+
+def test_parallel_registry_reviews(tmp_path):
+    roots = [tmp_path / "classified", tmp_path / "missing"]
+    projects = []
+    for root, tier in zip(roots, ("PUBLIC", "absent")):
+        registry = root / ".ledger" / "registry"
+        schema = registry / "items.yaml"
+        columns = {"code": (tier, False)}
+        publish(schema, columns)
+        publish(registry / "items.tmp", {"pending": ("absent", True)})
+        config = root / "cartographer.yaml"
+        config.write_text("{}\n", encoding="utf-8")
+        # Even a same-tick rewrite must change the modification time.
+        for path in (schema, config):
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+        projects.append((registry, config, {schema: columns}, snapshot(registry, config)))
+
+    barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(read_results, root, barrier) for root in roots]
+        results = [job.result() for job in jobs]
+
+    for rows, (registry, config, schemas, before) in zip(results, projects):
+        assert snapshot(registry, config) == before
+        assert_fields([row.model_dump(mode="json") for row in rows], schemas, registry)
