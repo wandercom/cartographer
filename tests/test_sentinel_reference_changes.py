@@ -3,7 +3,6 @@
 import json
 import random
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from shutil import copyfile
 
@@ -81,7 +80,7 @@ def references(files):
 
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def comment(path, key):
@@ -89,15 +88,14 @@ def comment(path, key):
     return f"{prefix} {key}\n"
 
 
-def edit(files, action, workers):
+def edit(files, action):
     op, *args = action
     if op == "repeat":
         return
     if op == "pair":
         edits = {path: comment(path, key) for path, key in zip(args, KEYS)}
-        jobs = [workers.submit(write, path, text) for path, text in edits.items()]
-        for job in jobs:
-            job.result()
+        for path, text in edits.items():
+            write(path, text)
         files.update(edits)
         return
     if op in ("move", "back"):
@@ -154,9 +152,24 @@ def install(files):
     return text
 
 
+def snapshot():
+    return {
+        path: path.read_bytes()
+        for path in Path(".").rglob("*")
+        if path.parts[0] != ".cartographer" and path.is_file()
+    }
+
+
+def invoke_read_only(runner, args):
+    before = snapshot()
+    result = runner.invoke(main, args, catch_exceptions=False)
+    assert snapshot() == before, args
+    return result
+
+
 def assert_draft(runner, files, action):
-    result = runner.invoke(
-        main, ["discover", "--no-live", "--only", "sentinel"], catch_exceptions=False
+    result = invoke_read_only(
+        runner, ["discover", "--no-live", "--only", "sentinel"]
     )
     assert result.exit_code == 0, result.output
     draft = json.loads(DRAFT.read_text(encoding="utf-8"))
@@ -176,12 +189,13 @@ def assert_draft(runner, files, action):
     assert actual == expected, action
     if not expected:
         assert draft.get("_note"), action
+        assert isinstance(draft["_note"], str), action
+        assert "No PACT keys found" in draft["_note"], action
 
 
 def strict_check(runner):
-    result = runner.invoke(
-        main, ["check", "--tool", "sentinel", "--strict", "--format", "json"],
-        catch_exceptions=False,
+    result = invoke_read_only(
+        runner, ["check", "--tool", "sentinel", "--strict", "--format", "json"],
     )
     report = json.loads(REPORT.read_text(encoding="utf-8"))
     assert report["score"]["fail"] == 0, result.output
@@ -199,17 +213,40 @@ def test_reference_changes(runner, seed):
     files = {PYTHON: comment(PYTHON, KEYS[0])}
     write(PYTHON, files[PYTHON])
     manifest = install({})
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        for action in [("repeat",), *actions(seed)]:
-            if action[0] in ("record", "clear"):
-                manifest = install(files if action[0] == "record" else {})
-            else:
-                edit(files, action, workers)
-            assert_draft(runner, files, action)
-            strict_check(runner)
-            assert MANIFEST.read_bytes() == manifest.encode(), action
-            for path, text in files.items():
-                assert path.read_bytes() == text.encode(), action
+    registered = set()
+    for action in [("repeat",), *actions(seed)]:
+        if action[0] in ("record", "clear"):
+            recorded = files if action[0] == "record" else {}
+            manifest = install(recorded)
+            registered = {row[0] for row in references(recorded)}
+        else:
+            edit(files, action)
+        assert_draft(runner, files, action)
+        warnings = strict_check(runner)
+        missing = {row[0] for row in references(files)} - registered
+        if missing:
+            assert len(warnings) == 1, action
+            count = int(warnings[0].split()[0])
+            assert count == len(missing), action
+        else:
+            assert warnings == [], action
+        assert MANIFEST.read_bytes() == manifest.encode(), action
+        for path, text in files.items():
+            assert path.read_bytes() == text.encode(), action
+
+
+@pytest.mark.parametrize(
+    "action, expected",
+    [(("repeat",), 1), (("move",), 1), (("write", RUBY, "PACT:Grid:fill"), 2)],
+)
+def test_strict_unregistered_references(runner, action, expected):
+    files = {PYTHON: "# PACT:Tile:flip\n"}
+    write(PYTHON, files[PYTHON])
+    install({})
+    edit(files, action)
+    warnings = strict_check(runner)
+    assert len(warnings) == 1, warnings
+    assert warnings[0].startswith(f"{expected} "), warnings
 
 
 def test_strict_counts_distinct_missing_keys_after_moves_and_deletions(runner):
@@ -218,6 +255,7 @@ def test_strict_counts_distinct_missing_keys_after_moves_and_deletions(runner):
         "targets:\n  source:\n    languages: [python, ruby]\n",
     )
     write(RUBY, "# PACT:Shape:draw PACT:Grid:fill\n")
+    write(Path("src/ignored.js"), "// PACT:Other:skip\n")
     install({RUBY: "# PACT:Shape:draw\n"})
     write(PYTHON, "# PACT:Tile:flip PACT:Tile:flip PACT:Grid:fill PACT:Shape:draw\n")
 
@@ -235,3 +273,16 @@ def test_strict_counts_distinct_missing_keys_after_moves_and_deletions(runner):
     assert_missing(1)
     moved.unlink()
     assert strict_check(runner) == []
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n"])
+def test_fixture_preserves_lf(runner, monkeypatch, newline):
+    write_text = Path.write_text
+
+    def platform_write(path, text, **kwargs):
+        kwargs.setdefault("newline", newline)
+        return write_text(path, text, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", platform_write)
+    write(PYTHON, "# PACT:Tile:flip\n")
+    assert PYTHON.read_bytes() == b"# PACT:Tile:flip\n"
