@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import random
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
@@ -97,6 +99,44 @@ def test_overlapping_adoptions_retain_both_controls(project_rng, monkeypatch):
         assert adopt_control(config, root, outer, "local") == target
         assert completed == [target]
         assert _stored("local") == [inner, outer]
+
+
+@pytest.mark.parametrize("schedule", ["sequential", "overlapping"])
+def test_adoptions_retain_both_writes(project_rng, monkeypatch, schedule):
+    root = Path.cwd()
+    target = root / "compliance/controls/local.local.yaml"
+    config = load_config()
+    first, second = [
+        draft_risk_control(config, root, "local", description)
+        for description in ("Require firstmarker", "Require secondmarker")
+    ]
+    writing = Event()
+    finished = Event()
+    dump = yaml.safe_dump
+
+    def pause_first(payload, *args, **kwargs):
+        result = dump(payload, *args, **kwargs)
+        if payload["controls"][-1]["id"] == first.id:
+            writing.set()
+            # A serialized writer cannot finish until the first one resumes.
+            finished.wait(timeout=0.5)
+        return result
+
+    with _trace(schedule, first.description, second.description):
+        if schedule == "sequential":
+            assert adopt_control(config, root, first, "local") == target
+            assert adopt_control(config, root, second, "local") == target
+        else:
+            monkeypatch.setattr(yaml, "safe_dump", pause_first)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(adopt_control, config, root, first, "local")
+                assert writing.wait(timeout=5)
+                try:
+                    assert adopt_control(config, root, second, "local") == target
+                finally:
+                    finished.set()
+                assert pending.result() == target
+        assert sorted(_stored("local"), key=lambda control: control.id) == [first, second]
 
 
 def test_unselected_framework_stores_distinct_ids(project_rng):
