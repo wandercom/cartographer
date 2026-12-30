@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import random
 from concurrent.futures import ThreadPoolExecutor
@@ -110,17 +111,34 @@ def test_adoptions_retain_both_writes(project_rng, monkeypatch, schedule):
         draft_risk_control(config, root, "local", description)
         for description in ("Require firstmarker", "Require secondmarker")
     ]
-    writing = Event()
-    finished = Event()
+    timeouts = []
+
+    class ScheduleEvent(Event):
+        def wait(self, timeout=None):
+            if timeout is not None:
+                timeouts.append(timeout)
+            return super().wait(timeout)
+
+    writing = ScheduleEvent()
+    resume = ScheduleEvent()
     dump = yaml.safe_dump
+    flock = fcntl.flock
 
     def pause_first(payload, *args, **kwargs):
         result = dump(payload, *args, **kwargs)
         if payload["controls"][-1]["id"] == first.id:
             writing.set()
-            # A serialized writer cannot finish until the first one resumes.
-            finished.wait(timeout=0.5)
+            resume.wait()
         return result
+
+    def observe_lock(file, operation):
+        if writing.is_set() and operation == fcntl.LOCK_EX:
+            try:
+                return flock(file, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # The second writer needs the first to release its lock.
+                resume.set()
+        return flock(file, operation)
 
     with _trace(schedule, first.description, second.description):
         if schedule == "sequential":
@@ -128,15 +146,21 @@ def test_adoptions_retain_both_writes(project_rng, monkeypatch, schedule):
             assert adopt_control(config, root, second, "local") == target
         else:
             monkeypatch.setattr(yaml, "safe_dump", pause_first)
+            monkeypatch.setattr(fcntl, "flock", observe_lock)
             with ThreadPoolExecutor(max_workers=1) as pool:
                 pending = pool.submit(adopt_control, config, root, first, "local")
-                assert writing.wait(timeout=5)
+                # Wake the caller even if the first adoption fails before dumping.
+                pending.add_done_callback(lambda _: writing.set())
                 try:
+                    assert writing.wait()
+                    assert not pending.done(), "first writer did not pause"
                     assert adopt_control(config, root, second, "local") == target
                 finally:
-                    finished.set()
+                    # Without locking, let the stale first write land last.
+                    resume.set()
                 assert pending.result() == target
         assert sorted(_stored("local"), key=lambda control: control.id) == [first, second]
+        assert timeouts == []
 
 
 def test_unselected_framework_stores_distinct_ids(project_rng):
