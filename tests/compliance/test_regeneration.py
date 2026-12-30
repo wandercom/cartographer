@@ -236,6 +236,18 @@ def test_repeat_preserves_manual_files_and_counts_current_artifacts(project):
         project.step(action)
 
 
+@pytest.mark.parametrize("handwritten", [True, False])
+def test_repeat_preserves_handwritten_control_path(project, handwritten):
+    path = Path(DEFAULT) / "test_a_log_1.py"
+    if handwritten:
+        path.write_text("# handwritten\n")
+    project.step("repeat")
+    if handwritten:
+        assert path.read_bytes() == b"# handwritten\n"
+    else:
+        load_test(path)()
+
+
 def test_missing_framework_value_leaves_files_unchanged(project):
     project.step("generate")
     project.step("bad_flag")
