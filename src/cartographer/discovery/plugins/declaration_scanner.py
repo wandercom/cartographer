@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from cartographer.discovery.plugins.base import ScannerPlugin
@@ -18,9 +19,12 @@ class _DeclarationScanner(ScannerPlugin):
     language: str
     declaration: re.Pattern[str]
 
+    def _lines(self, content: str) -> Iterator[tuple[int, str]]:
+        yield from enumerate(content.split("\n"), start=1)
+
     def scan(self, file_path: Path, content: str) -> DiscoveryResult:
         result = DiscoveryResult()
-        for line_number, line in enumerate(content.split("\n"), start=1):
+        for line_number, line in self._lines(content):
             match = self.declaration.match(line.lstrip())
             if match:
                 result.components.append(
@@ -43,9 +47,23 @@ _NAME = r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?=[ \t{(<:;]|$)"
 class PhpScanner(_DeclarationScanner):
     language = "PHP"
     declaration = re.compile(
-        r"(?:<\?php\s+)?(?:(?:abstract|final|readonly)\s+)*(?P<kind>class)\s+" + _NAME,
+        r"(?:(?:abstract|final|readonly)\s+)*(?P<kind>class)\s+" + _NAME,
         re.IGNORECASE | re.ASCII,
     )
+    _opening = re.compile(r"<\?php(?=\s|$)", re.IGNORECASE | re.ASCII)
+
+    def _lines(self, content: str) -> Iterator[tuple[int, str]]:
+        in_php = False
+        for number, line in super()._lines(content):
+            while line:
+                if not in_php:
+                    opening = self._opening.search(line)
+                    if not opening:
+                        break
+                    line = line[opening.end() :]
+                code, closing, line = line.partition("?>")
+                yield number, code
+                in_php = not closing
 
 
 class RustScanner(_DeclarationScanner):

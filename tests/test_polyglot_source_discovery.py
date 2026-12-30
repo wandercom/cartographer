@@ -239,3 +239,78 @@ def test_rails_route_and_active_record_model_keep_their_sources(project):
         for schema in schemas
     }
     assert ("Orchard", "activerecord", project / model_file, 3) in models
+
+
+@pytest.mark.parametrize("languages", [["python", "php"], ["php", "python"]])
+def test_same_name_hint_preserves_pact_methods(project, languages):
+    write_files(
+        project,
+        {
+            "src/gauge.py": "class Gauge:\n    def read(self):\n        return 1\n",
+            "src/Gauge.php": "<?php\nclass Gauge {}\nclass Beacon {}\n",
+        },
+    )
+    drafts = discover(project, languages=languages)
+    contracts = drafts / "pact" / "contracts"
+    assert read_yaml(contracts / "beacon_draft.yaml")["component_id"] == "beacon"
+    legacy = read_yaml(contracts / "gauge_draft.yaml")
+    assert "read" in legacy["interface"]
+    hint = read_yaml(contracts / "gauge_php_draft.yaml")
+    assert hint["component_id"] == "gauge_php"
+    assert hint["interface"] == {}
+
+
+def test_hint_suffix_does_not_replace_another_declaration(project):
+    write_files(
+        project,
+        {
+            "src/first.rs": "struct Gauge;\n",
+            "src/second.rs": "struct Gauge;\n",
+            "src/third.rs": "struct Gauge_rust;\n",
+        },
+    )
+    drafts = discover(project, languages=["rust"])
+    contracts = drafts / "pact" / "contracts"
+    sources = {
+        path.name: (project / read_yaml(path)["source_file"]).resolve()
+        for path in contracts.glob("*_draft.yaml")
+    }
+    assert sources == {
+        "gauge_draft.yaml": project / "src/first.rs",
+        "gauge_rust_2_draft.yaml": project / "src/second.rs",
+        "gauge_rust_draft.yaml": project / "src/third.rs",
+    }
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_csharp_source_encoding_preserves_declaration_and_marker(project, encoding):
+    filename = REFERENCES["csharp"][1]
+    path = project / filename
+    path.parent.mkdir()
+    path.write_bytes(SOURCES[filename].encode(encoding))
+    drafts = discover(project, languages=["csharp"])
+    assert_references(project, drafts, project, ["csharp"])
+    assert_declarations(project, drafts, project, ["csharp"], {})
+
+
+def test_php_template_only_reports_php_classes_but_keeps_script_markers(project):
+    write_files(
+        project,
+        {
+            "src/HarborGauge.php": (
+                "<?php class HarborGauge {} ?>\n"
+                "<script>\n"
+                "class BrowserGauge {}\n"
+                'const key = "PACT:Berth:assign";\n'
+                "</script>\n"
+                "<?php\nfinal class Beacon {}\n"
+            )
+        },
+    )
+    drafts = discover(project, languages=["php"])
+    assert_references(project, drafts, project, ["php"])
+    components = read_yaml(drafts / "constrain" / "component_map_draft.yaml")
+    assert {item["name"] for item in components["components"]} == {
+        "harborgauge",
+        "beacon",
+    }

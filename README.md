@@ -74,6 +74,10 @@ The Sentinel manifest draft records literal references such as `PACT:BadgePanel:
 
 These plugins look for a declaration at the start of a line after indentation. They accept common modifiers and simple ASCII names. Multiline declarations can be missed, and declaration-like lines inside block comments or multiline strings can match. Each candidate is drafted as a library component with an empty method inventory.
 
+PHP class hints are limited to regions opened by `<?php`. Tag matching is textual, so a quoted `?>` can end a region early. Literal Pact references still count throughout the template. Both scans accept UTF-8 with or without a byte order mark and UTF-16 with a byte order mark.
+
+When a hint would reuse an existing Pact draft ID, discovery appends the language to the hint name (for example, `Gauge_php`) and adds a number if needed. Components from the older scanners keep their IDs. Ties between hints are resolved by source path and line.
+
 Omit `targets.source.languages` to use all default languages. An explicit list selects only the languages named in it, including in configurations created by older versions. Discovery searches the configured `dirs` and skips directory names in `exclude`.
 
 For a Rails server alongside a Unity client, for example, set `dirs: [app, config, Assets/Scripts]` and `languages: [ruby, csharp]` under `targets.source`. The Ruby scanner recognizes direct subclasses of `ApplicationRecord` and `ActiveRecord::Base`, and quoted route paths such as `get "/badges"` in `config/routes.rb`. A quoted `resources "badges"` produces one CRUD marker. Symbol-form resources, namespace prefixes and individual REST routes from resource declarations are outside its coverage.
