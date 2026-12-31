@@ -24,8 +24,14 @@ def test_required_declarations():
     assert types <= CLASSES.keys()
     assert OPERATIONS.keys() <= FUNCTIONS.keys()
 
-    (exports,) = [line for line in COMMENTS if line.startswith("__all__")]
-    names = ast.literal_eval(exports.split("=", 1)[1])
+    _assert_exports(COMMENTS, types)
+
+
+def _assert_exports(comments, types):
+    (exports,) = [line for line in comments if line.startswith("__all__")]
+    key, value = exports.split("=", 1)
+    assert key.strip() == "__all__"
+    names = ast.literal_eval(value)
     assert set(names) == types | OPERATIONS.keys()
 
 
@@ -42,6 +48,25 @@ def test_tool_name_guarantee():
     assert ast.unparse(tool_name.returns) == OPERATIONS["tool_name"]["output_type"]
     doc = ast.get_docstring(tool_name)
     assert doc is not None
+    _assert_postconditions(doc)
+
+
+def _entries(doc, heading):
+    lines = doc.splitlines()
+    assert lines.count(heading) == 1
+    entries = []
+    for line in lines[lines.index(heading) + 1 :]:
+        if line and not line[0].isspace():
+            break
+        if line.strip():
+            entries.append(line.strip())
+    return entries
+
+
+def _assert_postconditions(doc):
+    assert _entries(doc, "Postconditions:") == [
+        f"- {condition}" for condition in OPERATIONS["tool_name"]["postconditions"]
+    ]
     for condition in OPERATIONS["tool_name"]["postconditions"]:
         assert f"- {condition}" in doc
 
@@ -59,9 +84,16 @@ def test_check_signature():
 def test_unimplemented_error(name):
     doc = ast.get_docstring(FUNCTIONS[name])
     assert doc is not None
+    _assert_errors(name, doc)
+
+
+def _assert_errors(name, doc):
+    entries = []
     for error in OPERATIONS[name]["error_cases"]:
         expected = f"{error['name']} ({error['error_type']}): {error['condition']}"
         assert f"- {expected}" in doc
+        entries.append(f"- {expected}")
+    assert _entries(doc, "Errors:") == entries
 
 
 @pytest.mark.parametrize("name", OPERATIONS)
@@ -69,4 +101,56 @@ def test_side_effects(name):
     (effect,) = OPERATIONS[name]["structured_side_effects"]
     doc = ast.get_docstring(FUNCTIONS[name])
     assert doc is not None
+    _assert_effects(doc, effect)
+
+
+def _assert_effects(doc, effect):
     assert f"Side effects: {effect['kind']}" in doc.splitlines()
+    effects = [
+        line.strip()
+        for line in doc.splitlines()
+        if line.strip().startswith("Side effects:")
+    ]
+    assert effects == [f"Side effects: {effect['kind']}"]
+
+
+def test_reject_export_prefix():
+    types = {item["name"] for item in CONTRACT["types"]}
+    _assert_exports(COMMENTS, types)
+    renamed = [line.replace("__all__", "__all__extra") for line in COMMENTS]
+    with pytest.raises(AssertionError):
+        _assert_exports(renamed, types)
+
+
+def test_reject_empty_name_exception():
+    doc = ast.get_docstring(FUNCTIONS["tool_name"])
+    assert doc is not None
+    _assert_postconditions(doc)
+    (condition,) = OPERATIONS["tool_name"]["postconditions"]
+    changed = doc.replace(condition, condition + " or an empty string")
+    with pytest.raises(AssertionError):
+        _assert_postconditions(changed)
+
+
+@pytest.mark.parametrize("name", OPERATIONS)
+def test_reject_error_contradiction(name):
+    doc = ast.get_docstring(FUNCTIONS[name])
+    assert doc is not None
+    _assert_errors(name, doc)
+    (error,) = OPERATIONS[name]["error_cases"]
+    condition = error["condition"]
+    changed = doc.replace(
+        condition, condition + " but NotImplementedError is never raised"
+    )
+    with pytest.raises(AssertionError):
+        _assert_errors(name, changed)
+
+
+@pytest.mark.parametrize("name", OPERATIONS)
+def test_reject_conflicting_effects(name):
+    doc = ast.get_docstring(FUNCTIONS[name])
+    assert doc is not None
+    (effect,) = OPERATIONS[name]["structured_side_effects"]
+    _assert_effects(doc, effect)
+    with pytest.raises(AssertionError):
+        _assert_effects(doc + "\nSide effects: writes", effect)
